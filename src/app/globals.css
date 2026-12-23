@@ -1,0 +1,34 @@
+@import url("https://fonts.googleapis.com/css2?family=M+PLUS+1p:wght@400;700;800&family=Orbitron:wght@700;900&display=swap");
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #090d1a;
+  --color-surface: #141b2d;
+  --color-gold: #ffd166;
+  --color-jackpot: #ff365d;
+  --color-cyanx: #37e7ff;
+  --color-purple: #a970ff;
+  --color-greenx: #39e58c;
+}
+
+html,
+body {
+  background: #090d1a;
+  color: #f8fafc;
+  font-family: "M PLUS 1p", "Noto Sans JP", system-ui, sans-serif;
+  overscroll-behavior-y: none;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

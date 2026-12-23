@@ -1,0 +1,83 @@
+# LIFE JACKPOT ― 人生大逆転
+
+**たった一回のスピンが、人生を変える。**
+
+18歳から80歳までの62年間を、3リールスロットと人生の選択で駆け抜ける
+ブラウザ向け人生シミュレーション×スロット×ローグライトゲームです。
+ログイン不要・完全クライアント動作・リアルマネー要素なし。
+
+## ゲーム内容
+
+- 1スピン = 1年、最大62スピンで1プレイ5〜10分
+- 職業 **62種**（首相・医者・宇宙飛行士・神などの隠し職を含む）
+- ライフイベント **158種**（条件管理つき：未婚で離婚イベントは発生しない等）
+- 才能22種 × 家庭環境10種の初期抽選、進路選択（医学部・大学院・海外留学ほか）
+- 特殊モード11種（人生絶頂RUSH、どん底モード、人生大逆転、神の気まぐれ…）
+- 景気サイクル（大恐慌〜バブル）、投資・住宅ローン・破産と復活
+- 人生評価100点制（SSS〜F）・称号54種・実績54種・図鑑・プレイ履歴
+- シード付き再現性：同じシード＋同じ選択で同じ人生を再現可能
+- リザルトのX共有・テキストコピー・PNG画像保存（1200×630 / 1080×1350）
+- Web Audio APIによるシンセサイズBGM/SE（外部音源なし）
+
+## 必要環境
+
+- Node.js 22 LTS（20でも動作可）
+- pnpm 9（`corepack enable && corepack prepare pnpm@9.15.4 --activate`、または `npm i -g pnpm@9.15.4`）
+
+## ローカル起動
+
+```bash
+pnpm install
+pnpm dev        # http://localhost:3000
+```
+
+## ビルド / テスト / シミュレーション
+
+```bash
+pnpm build      # Production Build
+pnpm start      # ビルド済みアプリの起動
+pnpm lint       # ESLint
+pnpm typecheck  # tsc --noEmit (strict)
+pnpm test       # Vitest ユニットテスト
+pnpm simulate   # 10,000プレイ × 7戦略のバランスシミュレーション（docs/balance.md 参照）
+pnpm exec playwright install chromium && pnpm exec playwright test  # E2E
+```
+
+## ゲームデータの追加方法
+
+- 職業：`src/data/jobs.ts` の行配列に1行追加（ID、年収、必要能力、必要学歴、前提職業、固有スキル等）
+- イベント：`src/data/events.ts` のカテゴリに topic を追加（タイトル・本文・選択肢ラベル・成否テキスト）
+- 才能・家庭・物件：`src/data/basics.ts`
+- 実績・称号：`src/data/meta.ts`
+- 演出：`src/components/SlotMachine.tsx` の演出タイムライン（fx ステート）に分岐を追加
+- 確率テーブル：`src/game/slot.ts` の `BASE_TABLE` / `adjustedTable`
+
+## Vercel デプロイ手順
+
+1. このリポジトリを GitHub に push する
+2. Vercel で「New Project」→ リポジトリを Import（Framework: Next.js が自動検出される）
+3. 環境変数は不要。そのまま Deploy
+4. main ブランチへの push が Production、PR ごとに Preview Deployment が自動生成される
+
+> リポジトリは個人アカウント `mizzz-ivr/life-jackpot`（public）で作成予定です。GitHub App 統合にはリポジトリ作成権限がなく（403）、作成自体はアカウント本人の1操作（github.com/new で空リポジトリ作成）が必要です。ローカルは初期コミット＋remote 設定済みで、作成直後に push できます。Vercel 本番デプロイは Kanata の次指示待ちです。
+
+## ロールバック方法
+
+- Vercel：Deployments 一覧から直前の正常なデプロイを「Promote to Production」
+- コード：`git revert` で対象コミットを戻し、main へ push（自動で再デプロイ）
+
+## アセットのライセンス
+
+- シンボル・アバター・背景は全て本プロジェクト独自の SVG/CSS 実装（外部素材不使用）
+- BGM/SE は Web Audio API でリアルタイム合成（外部音源不使用）
+- フォントは Google Fonts（Noto Sans JP 系として M PLUS 1p / Orbitron、SIL Open Font License）
+- アイコンは Lucide（ISC License）
+
+## 技術構成
+
+Next.js 15 (App Router) / React 19 / TypeScript strict / Tailwind CSS v4 /
+Zustand / Zod / canvas-confetti / lucide-react / motion（依存に含む）/
+Vitest / Playwright。ゲームエンジン（`src/game`）は React 非依存の純粋 TypeScript で、
+Node 上でそのままシミュレーション可能です。
+
+詳細は `docs/` を参照してください。
