@@ -59,7 +59,7 @@ pnpm exec playwright install chromium && pnpm exec playwright test  # E2E
 3. 環境変数は不要。そのまま Deploy
 4. main ブランチへの push が Production、PR ごとに Preview Deployment が自動生成される
 
-> リポジトリは個人アカウント `mizzz-ivr/life-jackpot`（public）で作成予定です。GitHub App 統合にはリポジトリ作成権限がなく（403）、作成自体はアカウント本人の1操作（github.com/new で空リポジトリ作成）が必要です。ローカルは初期コミット＋remote 設定済みで、作成直後に push できます。Vercel 本番デプロイは Kanata の次指示待ちです。
+> リポジトリは個人アカウント [`mizzz-ivr/life-jackpot`](https://github.com/mizzz-ivr/life-jackpot)（public）で作成・push 済みです（初版 commit `b033414e`）。Epic Issue 15 件（#1〜#15）も登録済みです。ただし `.github/workflows/ci.yml` は GitHub App の権限（403）で push できておらず、Owner 本人による Web エディタ等での追加が必要です（そのため Actions CI は未起動）。Vercel 本番デプロイは Kanata の次指示待ちです。
 
 ## ロールバック方法
 
