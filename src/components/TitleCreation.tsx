@@ -37,6 +37,7 @@ export function TitleScreen() {
           人生シミュレーション × スロット
         </p>
         <h1
+          data-testid="game-logo"
           className="text-5xl sm:text-6xl font-black leading-none"
           style={{ fontFamily: "Orbitron, sans-serif" }}
         >
