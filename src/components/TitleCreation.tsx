@@ -18,8 +18,10 @@ import Avatar from "./Avatar";
 import { audio } from "@/lib/audio";
 
 export function TitleScreen() {
-  const { setScreen, continueGame, game, meta, newGame } = useStore();
+  const { setScreen, continueGame, game, meta, newGame, startDaily } =
+    useStore();
   const [seed, setSeed] = useState("");
+  const [dailyOpen, setDailyOpen] = useState(false);
   const btn =
     "flex items-center gap-3 w-full rounded-2xl px-5 py-3.5 font-black text-left transition active:scale-[0.98]";
   return (
@@ -79,6 +81,42 @@ export function TitleScreen() {
             {game.jobTitle}）
           </button>
         )}
+        <button
+          data-testid="daily-challenge"
+          className={`${btn} bg-[#141B2D] border border-[#FF365D]/60 text-white`}
+          onClick={() => setDailyOpen(!dailyOpen)}
+        >
+          <Sparkles className="text-[#FF365D]" /> DAILY CHALLENGE
+        </button>
+        {dailyOpen && (
+          <div className="rounded-2xl bg-[#141B2D] border border-white/10 p-3 space-y-2">
+            <p className="text-xs text-slate-300">
+              今日の共通シードと日替わりルールで挑戦。公式挑戦は1日1回、練習は何度でも。
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                data-testid="daily-official"
+                className="rounded-xl bg-[#FF365D] py-2.5 font-black text-sm"
+                onClick={() => {
+                  audio.init();
+                  startDaily("", 0, true);
+                }}
+              >
+                公式挑戦
+              </button>
+              <button
+                data-testid="daily-practice"
+                className="rounded-xl bg-white/10 py-2.5 font-black text-sm"
+                onClick={() => {
+                  audio.init();
+                  startDaily("", 0, false);
+                }}
+              >
+                練習モード
+              </button>
+            </div>
+          </div>
+        )}
         <div className="flex gap-2">
           <input
             value={seed}
@@ -101,16 +139,23 @@ export function TitleScreen() {
         </div>
         <div className="grid grid-cols-2 gap-3">
           <button
+            data-testid="world-ranking"
             className={`${btn} bg-[#141B2D] border border-white/10`}
-            onClick={() => setScreen("collections")}
+            onClick={() => setScreen("ranking")}
           >
-            <BookOpen className="text-[#A970FF]" /> 人生図鑑
+            <Trophy className="text-[#FFD166]" /> WORLD RANKING
           </button>
           <button
             className={`${btn} bg-[#141B2D] border border-white/10`}
             onClick={() => setScreen("collections")}
           >
-            <Trophy className="text-[#FFD166]" /> 実績
+            <BookOpen className="text-[#A970FF]" /> COLLECTION
+          </button>
+          <button
+            className={`${btn} bg-[#141B2D] border border-white/10`}
+            onClick={() => setScreen("collections")}
+          >
+            <RotateCcw className="text-[#39E58C]" /> RECORDS
           </button>
           <button
             className={`${btn} bg-[#141B2D] border border-white/10`}
@@ -119,10 +164,10 @@ export function TitleScreen() {
             <HelpCircle className="text-[#37E7FF]" /> 遊び方
           </button>
           <button
-            className={`${btn} bg-[#141B2D] border border-white/10`}
+            className={`${btn} bg-[#141B2D] border border-white/10 col-span-2`}
             onClick={() => setScreen("settings")}
           >
-            <SettingsIcon className="text-slate-300" /> 設定
+            <SettingsIcon className="text-slate-300" /> SETTINGS
           </button>
         </div>
         <p className="text-center text-xs text-slate-500 pt-2">
@@ -133,7 +178,7 @@ export function TitleScreen() {
           ／実績 {meta.achievements.length}個
         </p>
         <p className="text-center text-[10px] text-slate-600">
-          LIFE JACKPOT v1.0.0 ― リアルマネー要素はありません
+          LIFE JACKPOT v2.0.0 ― ログイン不要・リアルマネー要素はありません
         </p>
       </div>
     </div>

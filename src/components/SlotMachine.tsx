@@ -17,7 +17,7 @@ export default function SlotMachine({
 }: {
   spinning: boolean;
   pending: PendingSpin | null;
-  speed: 1 | 2;
+  speed: number;
   simpleFx: boolean;
   onDone: () => void;
 }) {

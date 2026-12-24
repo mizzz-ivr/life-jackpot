@@ -3,7 +3,9 @@ import {
   createGame,
   chooseEducation,
   commitSpin,
+  commitBonusSpin,
   applySpin,
+  applyBonusSpin,
   applyEventChoice,
   scoreGame,
   investStocks,
@@ -77,7 +79,14 @@ function playOne(seed: string, st: (typeof strategies)[number]): GameState {
   let g = chooseEducation(createGame("sim", 0, seed), st.edu, true);
   g = { ...g, policy: st.policy };
   let guard = 0;
-  while (!g.gameOver && guard++ < 200) {
+  while ((!g.gameOver || g.rush) && guard++ < 400) {
+    // RUSH series: bonus spins only (no age advance, no settlement)
+    if (g.rush) {
+      const bc = commitBonusSpin(g);
+      g = applyBonusSpin(bc.state).state;
+      continue;
+    }
+    if (g.gameOver) break;
     // simple AI: invest surplus, buy house when affordable, take best job occasionally
     if (st.investPct > 0 && g.assets.cash > 3000000)
       g = investStocks(g, Math.floor(g.assets.cash * st.investPct * 0.2));
@@ -126,9 +135,16 @@ interface Agg {
   jackpotRuns: number;
   jackpotTotal: number;
   rushRuns: number;
+  kakuhenRuns: number;
+  kakuhenEntries: number;
+  kakuhenTurns: number;
   comeback: number;
   ranks: Record<string, number>;
   noExcitement: number;
+  bonusSpins: number;
+  rushSeries: number;
+  specialJobs: number;
+  turns: number;
 }
 const pct = (arr: number[], p: number) => {
   const s = [...arr].sort((a, b) => a - b);
@@ -153,9 +169,16 @@ for (const st of strategies) {
     jackpotRuns: 0,
     jackpotTotal: 0,
     rushRuns: 0,
+    kakuhenRuns: 0,
+    kakuhenEntries: 0,
+    kakuhenTurns: 0,
     comeback: 0,
     ranks: {},
     noExcitement: 0,
+    bonusSpins: 0,
+    rushSeries: 0,
+    specialJobs: 0,
+    turns: 0,
   };
   for (let i = 0; i < PLAYS; i++) {
     const g = playOne(`SIM-${st.name}-${i}`, st);
@@ -173,7 +196,27 @@ for (const st of strategies) {
     if (g.jackpots > 0) agg.jackpotRuns++;
     agg.jackpotTotal += g.jackpots;
     if (g.maxRush > 0) agg.rushRuns++;
+    if (g.kakuhenEntries > 0) agg.kakuhenRuns++;
+    agg.kakuhenEntries += g.kakuhenEntries;
+    agg.kakuhenTurns += g.kakuhenTurns;
     if (g.bankruptcies > 0 && netWorth(g.assets) > 0) agg.comeback++;
+    agg.bonusSpins += g.bonusSpinsTotal;
+    agg.rushSeries += g.rushSeries;
+    agg.turns += g.spins + g.bonusSpinsTotal;
+    const SPECIAL = [
+      "world-director",
+      "legend-investor",
+      "world-progamer",
+      "astronaut",
+      "oil-king",
+      "god",
+      "hero",
+      "demon-king",
+      "unicorn-founder",
+      "global-ceo",
+      "mars-pioneer",
+    ];
+    if (g.seenJobs.some((j) => SPECIAL.includes(j))) agg.specialJobs++;
     if (g.jackpots === 0 && g.maxRush === 0 && g.seenEvents.length < 10)
       agg.noExcitement++;
     agg.ranks[sc.rank] = (agg.ranks[sc.rank] ?? 0) + 1;
@@ -198,7 +241,13 @@ for (const st of strategies) {
     `- JACKPOT発生率(1回以上) ${((agg.jackpotRuns / agg.n) * 100).toFixed(1)}% / 平均JACKPOT回数 ${(agg.jackpotTotal / agg.n).toFixed(2)} / RUSH突入率 ${((agg.rushRuns / agg.n) * 100).toFixed(1)}%`,
   );
   console.log(
+    `- 人生確変 突入率(1回以上) ${((agg.kakuhenRuns / agg.n) * 100).toFixed(1)}% / 平均突入回数 ${(agg.kakuhenEntries / agg.n).toFixed(2)} / 平均継続年数 ${(agg.kakuhenTurns / agg.n).toFixed(1)}年`,
+  );
+  console.log(
     `- どん底からの復活率(破産後プラス回復) ${((agg.comeback / agg.n) * 100).toFixed(1)}% / 盛り上がり無し率 ${((agg.noExcitement / agg.n) * 100).toFixed(1)}%`,
+  );
+  console.log(
+    `- [2.0] 平均総ターン数 ${(agg.turns / agg.n).toFixed(1)}（通常スピン+ボーナススピン）/ 平均ボーナススピン ${(agg.bonusSpins / agg.n).toFixed(2)}回 / 平均RUSH系列 ${(agg.rushSeries / agg.n).toFixed(2)} / 最大RUSH継続は maxRush 集計参照 / 特殊職業到達率 ${((agg.specialJobs / agg.n) * 100).toFixed(2)}%`,
   );
 }
 console.log("\nSIMULATION_JSON_BEGIN");
@@ -218,7 +267,14 @@ console.log(
           pmRate: a.pm / a.n,
           jackpotRunRate: a.jackpotRuns / a.n,
           rushRate: a.rushRuns / a.n,
+          kakuhenRunRate: a.kakuhenRuns / a.n,
+          kakuhenEntriesAvg: a.kakuhenEntries / a.n,
+          kakuhenTurnsAvg: a.kakuhenTurns / a.n,
           comebackRate: a.comeback / a.n,
+          bonusSpinsAvg: a.bonusSpins / a.n,
+          rushSeriesAvg: a.rushSeries / a.n,
+          turnsAvg: a.turns / a.n,
+          specialJobRate: a.specialJobs / a.n,
           ranks: a.ranks,
         },
       ]),

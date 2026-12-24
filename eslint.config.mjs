@@ -10,6 +10,7 @@ const eslintConfig = [
       ".next/**",
       ".vercel/**",
       "node_modules/**",
+      "next-env.d.ts",
       "playwright-report/**",
       "test-results/**",
     ],

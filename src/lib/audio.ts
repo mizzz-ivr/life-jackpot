@@ -6,7 +6,7 @@ class AudioEngine {
   bgmVolume = 0.5;
   seVolume = 0.8;
   muted = false;
-  mode: "normal" | "rush" | "pinch" | "title" = "title";
+  mode: "normal" | "rush" | "pinch" | "title" | "kakuhen" = "title";
 
   init(): void {
     if (this.ctx) {
@@ -94,14 +94,44 @@ class AudioEngine {
       this.tone(f, 0.2, "sawtooth", 0.08, i * 0.07),
     );
   }
+  kakuhen(): void {
+    // 人生確変 entry jingle: bright rising arpeggio + sparkle tail
+    [523, 659, 784, 1046, 1318, 1568, 2093, 2637].forEach((f, i) =>
+      this.tone(f, 0.28, "square", 0.11, i * 0.08),
+    );
+    [1568, 2093, 2637, 3136].forEach((f, i) =>
+      this.tone(f, 0.3, "triangle", 0.09, 0.7 + i * 0.09),
+    );
+  }
+  modeEnd(): void {
+    [784, 659, 523, 392].forEach((f, i) =>
+      this.tone(f, 0.22, "triangle", 0.1, i * 0.11),
+    );
+  }
+  rareEvent(): void {
+    [880, 1174, 1568].forEach((f, i) =>
+      this.tone(f, 0.16, "triangle", 0.11, i * 0.07),
+    );
+  }
+  ultraEvent(): void {
+    [659, 880, 1174, 1568, 2093, 1568, 2093].forEach((f, i) =>
+      this.tone(f, 0.22, "square", 0.1, i * 0.08),
+    );
+  }
   startBgm(mode: AudioEngine["mode"]): void {
+    const changed = this.mode !== mode;
     this.mode = mode;
     this.init();
-    if (this.bgmTimer) return;
+    if (this.bgmTimer && !changed) return;
+    if (this.bgmTimer) {
+      clearInterval(this.bgmTimer);
+      this.bgmTimer = null;
+    }
     const scales: Record<string, number[]> = {
       title: [262, 330, 392, 330],
       normal: [262, 294, 330, 392, 330, 294],
       rush: [392, 494, 587, 784, 587, 494],
+      kakuhen: [523, 659, 784, 1046, 784, 988, 1174, 1046],
       pinch: [196, 185, 196, 220],
     };
     this.bgmTimer = setInterval(
@@ -116,7 +146,7 @@ class AudioEngine {
         this.tone(f, 0.35, "triangle", 0.5);
         this.seVolume = prev;
       },
-      this.mode === "rush" ? 220 : 420,
+      this.mode === "rush" || this.mode === "kakuhen" ? 200 : 420,
     );
   }
   stopBgm(): void {

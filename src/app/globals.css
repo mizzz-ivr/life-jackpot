@@ -24,6 +24,79 @@ button {
 button:disabled {
   cursor: not-allowed;
 }
+
+/* v2 presentation keyframes (S2/S4) */
+@keyframes celebFlash {
+  0% {
+    background-color: rgba(255, 255, 255, 0.55);
+  }
+  100% {
+    background-color: rgba(0, 0, 0, 0);
+  }
+}
+@keyframes celebPop {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+@keyframes celebShake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-9px);
+  }
+  40% {
+    transform: translateX(8px);
+  }
+  60% {
+    transform: translateX(-6px);
+  }
+  80% {
+    transform: translateX(4px);
+  }
+}
+@keyframes rainbowMove {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 300% 50%;
+  }
+}
+/* Rainbow animated frame used while 人生確変 is active / ultra-rare events */
+.rainbow-frame {
+  background: linear-gradient(
+    90deg,
+    #ff365d,
+    #ff9f1c,
+    #ffd166,
+    #39e58c,
+    #37e7ff,
+    #a970ff,
+    #ff365d
+  );
+  background-size: 300% 100%;
+  animation: rainbowMove 3.5s linear infinite;
+}
+@keyframes autoPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+.auto-dot {
+  animation: autoPulse 0.9s ease-in-out infinite;
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

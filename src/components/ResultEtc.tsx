@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Share2,
   Copy,
@@ -12,23 +12,64 @@ import {
   Trash2,
   Download,
   Upload,
+  Trophy,
 } from "lucide-react";
 import { useStore } from "@/stores/gameStore";
-import { scoreGame } from "@/game/engine";
+import { scoreGame, representativeJobName } from "@/game/engine";
 import { netWorth } from "@/game/types";
-import { shareText, xShareUrl, downloadResultImage, fmtYen } from "@/lib/share";
-import { JOBS } from "@/data/jobs";
+import {
+  shareText,
+  xShareUrl,
+  downloadResultImage,
+  downloadNewspaperImage,
+  fmtYen,
+} from "@/lib/share";
+import { buildNewspaper } from "@/lib/newspaper";
+import { JOBS, JOB_MAP } from "@/data/jobs";
+import Chara from "./Chara";
 import { EVENTS } from "@/data/events";
 import { ACHIEVEMENTS, TITLES } from "@/data/meta";
 import { TALENTS } from "@/data/basics";
-import Avatar from "./Avatar";
 import { exportSave, importSave } from "@/lib/storage";
 
+const RANK_CARD: Record<string, string> = {
+  SSS: "border-[#FFD166] bg-gradient-to-b from-[#2A1650] to-[#141B2D] shadow-[0_0_45px_rgba(255,209,102,0.45)]",
+  SS: "border-[#E5E7EB] bg-gradient-to-b from-[#1E2436] to-[#141B2D] shadow-[0_0_35px_rgba(224,242,254,0.35)]",
+  S: "border-[#FFD166] bg-gradient-to-b from-[#241A05] to-[#141B2D]",
+  A: "border-[#A970FF] bg-gradient-to-b from-[#1D0B38] to-[#141B2D] shadow-[0_0_30px_rgba(169,112,255,0.35)]",
+  B: "border-[#5EA8FF] bg-gradient-to-b from-[#0A1B33] to-[#141B2D]",
+  C: "border-[#39E58C] bg-gradient-to-b from-[#07251A] to-[#141B2D]",
+  D: "border-[#94A3B8] bg-gradient-to-b from-[#161C26] to-[#141B2D]",
+  E: "border-[#D08A4E] bg-gradient-to-b from-[#241207] to-[#141B2D]",
+  F: "border-[#4B5563] bg-gradient-to-b from-[#101014] to-[#141B2D] grayscale-[0.4]",
+};
+
 export function ResultScreen() {
-  const { game: s, newGame, setScreen, setToast } = useStore();
+  const {
+    game: s,
+    newGame,
+    setScreen,
+    setToast,
+    setRepJob,
+    settings,
+  } = useStore();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // Announcement sequence: 0 dark -> 1 highlights -> 2 score -> 3 rank silhouette
+  // -> 4 rank reveal -> 5 title/chara -> 6 card (final)
+  const [phase, setPhase] = useState(settings.simpleFx ? 6 : 0);
+  const [showPaper, setShowPaper] = useState(false);
+  useEffect(() => {
+    if (phase >= 6) return;
+    const t = setTimeout(
+      () => setPhase((p) => Math.min(6, p + 1)),
+      (phase === 0 ? 500 : 850) / settings.speed,
+    );
+    return () => clearTimeout(t);
+  }, [phase, settings.speed]);
   if (!s) return null;
   const sc = scoreGame(s);
+  const paper = buildNewspaper(s);
+  const rankCard = RANK_CARD[sc.rank] ?? RANK_CARD.C;
   const rankColor = sc.rank.startsWith("S")
     ? "text-[#FFD166]"
     : sc.rank === "A"
@@ -70,10 +111,73 @@ export function ResultScreen() {
       className="min-h-dvh px-4 py-6 max-w-2xl mx-auto"
       data-testid="result-screen"
     >
+      {phase < 6 && (
+        <button
+          className="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center text-center px-6"
+          onClick={() => setPhase(6)}
+          data-testid="announce-skip"
+        >
+          {phase === 0 && (
+            <p className="text-slate-400 font-bold animate-pulse">
+              80年間の人生を振り返る…
+            </p>
+          )}
+          {phase === 1 && (
+            <div className="space-y-2">
+              <p className="text-[#37E7FF] font-black mb-3">名場面</p>
+              {(s.album.length
+                ? [...s.album].slice(-3)
+                : s.history.slice(-3).map((h) => ({
+                    age: h.age,
+                    title: h.text,
+                    text: "",
+                    jobTitle: "",
+                    kind: "life" as const,
+                    netWorth: 0,
+                  }))
+              ).map((a, i) => (
+                <p key={i} className="text-lg font-bold text-white">
+                  {a.age}歳 ― {a.title}
+                </p>
+              ))}
+            </div>
+          )}
+          {phase === 2 && (
+            <p className="text-5xl font-black text-white">
+              総合スコア {sc.total}点
+            </p>
+          )}
+          {phase === 3 && (
+            <p className="text-9xl font-black text-slate-700 blur-[2px]">
+              {sc.rank}
+            </p>
+          )}
+          {phase === 4 && (
+            <p
+              className={`text-9xl font-black ${rankColor} drop-shadow-[0_0_35px_rgba(255,209,102,0.5)]`}
+            >
+              {sc.rank}
+            </p>
+          )}
+          {phase === 5 && (
+            <p className="text-3xl font-black text-[#FFD166]">「{sc.title}」</p>
+          )}
+          <p className="absolute bottom-10 text-xs text-slate-500">
+            タップでスキップ
+          </p>
+        </button>
+      )}
       <p className="text-center text-[#37E7FF] font-bold tracking-widest text-xs">
         80歳 ― 人生の結果発表
       </p>
-      <div className="text-center my-4">
+      <div
+        className={`text-center my-4 rounded-3xl border-2 p-5 ${rankCard}`}
+        data-testid="rank-card"
+      >
+        {sc.rank === "SSS" && <p className="text-3xl">👑</p>}
+        {sc.rank === "SS" && <p className="text-3xl">💎</p>}
+        {sc.rank === "S" && <p className="text-3xl">⭐</p>}
+        {sc.rank === "F" && <p className="text-3xl">🌱</p>}
         <span
           className={`text-8xl font-black ${rankColor} drop-shadow-[0_0_25px_rgba(255,209,102,0.35)]`}
           data-testid="result-rank"
@@ -84,9 +188,24 @@ export function ResultScreen() {
         <p className="text-2xl font-black text-[#FFD166] mt-2">
           「{sc.title}」
         </p>
-      </div>
-      <div className="flex justify-center mb-4">
-        <Avatar s={s} size={96} />
+        <div className="flex justify-center mt-3">
+          <Chara
+            age={80}
+            jobId={s.jobId}
+            avatar={s.avatar}
+            expression={
+              sc.rank === "SSS" || sc.rank === "SS" || sc.rank === "S"
+                ? "rich"
+                : sc.rank === "F"
+                  ? "sad"
+                  : "happy"
+            }
+            size={92}
+          />
+        </div>
+        <p className="text-xs text-slate-400 mt-1">
+          代表職業：{representativeJobName(s)}
+        </p>
       </div>
       <p className="text-sm text-slate-300 bg-[#141B2D] rounded-2xl p-4 mb-4">
         {sc.summary}
@@ -158,6 +277,78 @@ export function ResultScreen() {
             </p>
           ))}
       </div>
+      <div className="rounded-2xl bg-[#141B2D] p-4 mb-4">
+        <h3 className="font-black mb-2">代表職業を選ぶ</h3>
+        <p className="text-xs text-slate-400 mb-2">
+          共有画像とランキングに表示される代表職業です（既定は最高到達職業）。
+        </p>
+        <select
+          data-testid="rep-job-select"
+          className="w-full rounded-xl bg-white/5 border border-white/15 p-3 font-bold"
+          value={s.repJobId ?? ""}
+          onChange={(e) => setRepJob(e.target.value || null)}
+        >
+          <option value="">自動（最高到達職業：{s.peakJobName}）</option>
+          {s.seenJobs.map((id) => (
+            <option key={id} value={id}>
+              {JOB_MAP.get(id)?.name ?? id}
+            </option>
+          ))}
+        </select>
+      </div>
+      {s.album.length > 0 && (
+        <div className="rounded-2xl bg-[#141B2D] p-4 mb-4">
+          <h3 className="font-black mb-2">人生アルバム</h3>
+          <div className="grid grid-cols-2 gap-2">
+            {[...s.album]
+              .slice(-6)
+              .reverse()
+              .map((a, i) => (
+                <div
+                  key={i}
+                  className="rounded-xl bg-white/5 border border-white/10 p-3"
+                >
+                  <p className="text-[11px] text-[#37E7FF] font-bold">
+                    {a.age}歳／{a.jobTitle}
+                  </p>
+                  <p className="font-bold text-sm">{a.title}</p>
+                  <p className="text-xs text-slate-400 line-clamp-2">
+                    {a.text}
+                  </p>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
+      <div className="rounded-2xl bg-[#141B2D] p-4 mb-4">
+        <h3 className="font-black mb-2">人生新聞 LIFE JACKPOT TIMES</h3>
+        <p className="text-lg font-black">{paper.headline}</p>
+        <p className="text-xs text-slate-400 mb-2">{paper.sub}</p>
+        {showPaper &&
+          paper.articles.map((a, i) => (
+            <div key={i} className="border-t border-white/5 py-2">
+              <p className="font-bold text-sm">
+                【{a.age}歳】{a.title}
+              </p>
+              <p className="text-xs text-slate-400">{a.body}</p>
+            </div>
+          ))}
+        <div className="flex gap-2 mt-2">
+          <button
+            className="flex-1 rounded-xl bg-white/5 border border-white/15 py-2 font-bold text-sm"
+            onClick={() => setShowPaper(!showPaper)}
+          >
+            {showPaper ? "新聞を閉じる" : "新聞を読む"}
+          </button>
+          <button
+            data-testid="download-newspaper"
+            className="flex-1 rounded-xl bg-white/5 border border-white/15 py-2 font-bold text-sm"
+            onClick={() => downloadNewspaperImage(s, paper)}
+          >
+            新聞をPNG保存
+          </button>
+        </div>
+      </div>
       <div className="grid grid-cols-2 gap-2 mb-3">
         <a
           data-testid="share-x"
@@ -199,6 +390,13 @@ export function ResultScreen() {
           縦型画像(1080×1350)
         </button>
         <button
+          data-testid="download-story"
+          onClick={() => downloadResultImage(s, 1080, 1920)}
+          className="rounded-xl bg-[#141B2D] border border-white/15 py-3 font-black"
+        >
+          ストーリー画像(1080×1920)
+        </button>
+        <button
           onClick={() => {
             newGame(s.name, s.avatar, s.seed);
           }}
@@ -207,6 +405,22 @@ export function ResultScreen() {
           <RotateCcw size={18} /> 同じシードで再挑戦
         </button>
       </div>
+      <button
+        data-testid="register-ranking"
+        onClick={async () => {
+          const { ensureSession } = await import("@/lib/online");
+          const r = await ensureSession();
+          setToast(
+            r.available
+              ? "オンライン接続を確認しました（検証基盤の接続後に登録されます）"
+              : "オンライン機能は現在利用できません。この人生はローカル記録として保存されています",
+          );
+        }}
+        className="w-full rounded-2xl bg-[#141B2D] border border-[#FFD166]/50 py-3.5 font-black mb-3 flex items-center justify-center gap-2"
+      >
+        <Trophy size={18} className="text-[#FFD166]" />{" "}
+        この人生を世界ランキングに登録する
+      </button>
       <button
         onClick={() => newGame("", 0)}
         className="w-full rounded-2xl bg-gradient-to-r from-[#FFD166] to-[#FF9F1C] text-black py-4 font-black text-lg flex items-center justify-center gap-2"
@@ -346,6 +560,105 @@ function Grid({
   );
 }
 
+function OnlineSettings() {
+  const { setToast } = useStore();
+  const [name, setName] = useState("");
+  const [state, setState] = useState<
+    | { kind: "idle" }
+    | { kind: "unavailable" }
+    | { kind: "ok"; displayName: string; tag?: string }
+  >({ kind: "idle" });
+  const check = async () => {
+    const { ensureSession, fetchPlayer } = await import("@/lib/online");
+    const s = await ensureSession();
+    if (!s.available) {
+      setState({ kind: "unavailable" });
+      return;
+    }
+    const p = await fetchPlayer();
+    if (p.available)
+      setState({
+        kind: "ok",
+        displayName: p.player.displayName,
+        tag: p.player.tag,
+      });
+    else setState({ kind: "unavailable" });
+  };
+  return (
+    <div className="rounded-2xl bg-[#141B2D] border border-white/10 p-4">
+      <p className="font-bold mb-1">プレイヤー（ログイン不要）</p>
+      <p className="text-xs text-slate-400 mb-3">
+        名前とアバターは匿名IDに紐づきます。個人情報は収集しません。個人情報を名前に入れないでください。
+      </p>
+      {state.kind === "idle" && (
+        <button
+          className="rounded-lg bg-white/10 px-3 py-2 font-bold"
+          onClick={check}
+        >
+          オンライン状態を確認
+        </button>
+      )}
+      {state.kind === "unavailable" && (
+        <p className="text-sm text-slate-300" data-testid="online-unavailable">
+          オンライン機能は現在利用できません（名前変更・ランキング公開設定・サーバー上のデータ削除は接続後に有効になります）。ローカルデータはこのまま使えます。
+        </p>
+      )}
+      {state.kind === "ok" && (
+        <div className="space-y-2">
+          <p className="text-sm">
+            現在の名前: <b>{state.displayName}</b>{" "}
+            <span className="text-slate-400">{state.tag}</span>
+          </p>
+          <div className="flex gap-2">
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value.slice(0, 16))}
+              placeholder="新しい名前（1〜16文字）"
+              className="flex-1 min-w-0 rounded-lg bg-white/5 border border-white/15 px-3 py-2"
+            />
+            <button
+              className="rounded-lg bg-[#FFD166] text-black px-3 py-2 font-bold"
+              onClick={async () => {
+                const { updatePlayer } = await import("@/lib/online");
+                const r = await updatePlayer({ displayName: name });
+                setToast(
+                  r.available
+                    ? "名前を変更しました"
+                    : "変更できませんでした（オンライン未接続または名前が不正です）",
+                );
+                if (r.available)
+                  setState({
+                    kind: "ok",
+                    displayName: r.player.displayName,
+                    tag: r.player.tag,
+                  });
+              }}
+            >
+              変更
+            </button>
+          </div>
+          <button
+            className="rounded-lg bg-[#FF365D]/20 px-3 py-2 font-bold"
+            onClick={async () => {
+              if (!confirm("サーバー上の匿名データを削除しますか？")) return;
+              const { deleteOnlinePlayer } = await import("@/lib/online");
+              const r = await deleteOnlinePlayer();
+              setToast(
+                r.available
+                  ? "サーバー上の匿名データを削除しました"
+                  : "オンライン未接続のため削除できません",
+              );
+              if (r.available) setState({ kind: "unavailable" });
+            }}
+          >
+            サーバー上の匿名データを削除
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SettingsScreen() {
   const { settings, updateSettings, setScreen, resetAll, setToast, game } =
     useStore();
@@ -402,6 +715,49 @@ export function SettingsScreen() {
           />{" "}
           簡易演出（短い演出でテンポよく遊ぶ）
         </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={settings.autoStopOnMode}
+            onChange={(e) =>
+              updateSettings({ autoStopOnMode: e.target.checked })
+            }
+            className="w-4 h-4"
+          />{" "}
+          オートスピン：特殊モード突入の演出で一旦停止する
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={settings.autoStopMajor}
+            onChange={(e) =>
+              updateSettings({ autoStopMajor: e.target.checked })
+            }
+            className="w-4 h-4"
+          />{" "}
+          オートスピン：就職・結婚・出産・住宅購入・借金・破産で停止する
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={settings.autoStopJackpot}
+            onChange={(e) =>
+              updateSettings({ autoStopJackpot: e.target.checked })
+            }
+            className="w-4 h-4"
+          />{" "}
+          オートスピン：JACKPOTで停止する
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={settings.vibration}
+            onChange={(e) => updateSettings({ vibration: e.target.checked })}
+            className="w-4 h-4"
+          />{" "}
+          振動フィードバック（対応端末のみ）
+        </label>
+        <OnlineSettings />
         <div>
           <p className="font-bold mb-2">セーブデータ</p>
           <div className="flex gap-2 flex-wrap">
@@ -482,6 +838,14 @@ export function HowtoScreen() {
         <p>
           <b className="text-white">RUSH：</b>
           フィーバーで「人生絶頂RUSH」に突入すると数年間、大当たり確率が大きく上がる。
+        </p>
+        <p>
+          <b className="text-white">人生確変：</b>
+          JACKPOTやレア役、専用イベントから突入する特別な期間。5〜10年間、高位役の確率が約3倍・年収+20%・イベントも好結果寄りになり、確変専用イベントが出現する。画面枠が虹色に光るのが目印。
+        </p>
+        <p>
+          <b className="text-white">オートスピン：</b>
+          AUTOボタンで自動で年を進められる。イベントの選択肢が出たら自動で止まるので安心。特殊モード突入で止めるかどうかは設定で変更できる。
         </p>
         <p>
           <b className="text-white">人生の選択：</b>

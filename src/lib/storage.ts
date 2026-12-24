@@ -63,6 +63,37 @@ export const gameStateSchema = z
     mode: z
       .object({ id: z.string(), name: z.string(), remaining: z.number() })
       .nullable(),
+    rush: z
+      .object({
+        stage: z.string(),
+        kind: z.string(),
+        kindName: z.string(),
+        spinsLeft: z.number(),
+        seriesSpins: z.number(),
+        totalReward: z.number(),
+      })
+      .nullable()
+      .optional()
+      .default(null),
+    omen: z.boolean().optional().default(false),
+    bonusSpinsTotal: z.number().optional().default(0),
+    rushSeries: z.number().optional().default(0),
+    album: z
+      .array(
+        z.object({
+          age: z.number(),
+          kind: z.string(),
+          title: z.string(),
+          text: z.string(),
+          jobTitle: z.string(),
+          netWorth: z.number(),
+        }),
+      )
+      .optional()
+      .default([]),
+    repJobId: z.string().nullable().optional().default(null),
+    challengeId: z.string().nullable().optional().default(null),
+    maxSalary: z.number().optional().default(0),
     economy: z.string(),
     economyYears: z.number(),
     pendingSpin: z
@@ -75,6 +106,8 @@ export const gameStateSchema = z
         label: z.string(),
         rank: z.string(),
         rushEnter: z.boolean(),
+        kakuhenEnter: z.boolean().optional().default(false),
+        bonus: z.boolean().optional().default(false),
         claimed: z.boolean(),
       })
       .nullable(),
@@ -87,6 +120,8 @@ export const gameStateSchema = z
     totalWins: z.number(),
     jackpots: z.number(),
     superJackpots: z.number(),
+    kakuhenEntries: z.number().optional().default(0),
+    kakuhenTurns: z.number().optional().default(0),
     maxRush: z.number(),
     rushTurns: z.number(),
     bankruptcies: z.number(),
@@ -118,6 +153,12 @@ export interface MetaData {
   seenEvents: string[];
   seenTitles: string[];
   talentsSeen: string[];
+  dailyRecords: {
+    date: string;
+    score: number;
+    rank: string;
+    official: boolean;
+  }[];
   history: {
     date: string;
     name: string;
@@ -140,6 +181,7 @@ export const defaultMeta: MetaData = {
   seenEvents: [],
   seenTitles: [],
   talentsSeen: [],
+  dailyRecords: [],
   history: [],
 };
 
@@ -147,8 +189,18 @@ export interface Settings {
   bgmVolume: number;
   seVolume: number;
   muted: boolean;
-  speed: 1 | 2;
+  speed: number; // 1 | 1.5 | 2 | 3
   simpleFx: boolean;
+  /** Auto-spin: pause once when a special-mode entry celebration plays. */
+  autoStopOnMode: boolean;
+  /** Auto-spin: spins per activation (0 = until life ends). */
+  autoCount: number;
+  /** Auto-spin: stop on major life events (job change / marriage / birth / debt / bankruptcy). */
+  autoStopMajor: boolean;
+  /** Auto-spin: stop on JACKPOT / premium outcomes. */
+  autoStopJackpot: boolean;
+  /** Vibration on supported devices. */
+  vibration: boolean;
 }
 export const defaultSettings: Settings = {
   bgmVolume: 0.5,
@@ -156,6 +208,11 @@ export const defaultSettings: Settings = {
   muted: false,
   speed: 1,
   simpleFx: false,
+  autoStopOnMode: true,
+  autoCount: 0,
+  autoStopMajor: true,
+  autoStopJackpot: true,
+  vibration: true,
 };
 
 function safeParse<T>(raw: string | null, fallback: T): T {

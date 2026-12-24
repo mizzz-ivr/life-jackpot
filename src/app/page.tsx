@@ -9,6 +9,7 @@ import {
   SettingsScreen,
   HowtoScreen,
 } from "@/components/ResultEtc";
+import RankingScreen from "@/components/RankingScreen";
 import { audio } from "@/lib/audio";
 
 export default function Page() {
@@ -50,6 +51,7 @@ export default function Page() {
       {screen === "game" && <GameScreen />}
       {screen === "result" && <ResultScreen />}
       {screen === "collections" && <CollectionsScreen />}
+      {screen === "ranking" && <RankingScreen />}
       {screen === "settings" && <SettingsScreen />}
       {screen === "howto" && <HowtoScreen />}
       {toast && (

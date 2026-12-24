@@ -5,11 +5,15 @@ import type {
   Education,
   PendingSpin,
   LifeEvent,
+  RushState,
 } from "./types";
 import { STAT_KEYS, netWorth } from "./types";
 import {
   drawOutcome,
+  drawBonusOutcome,
   buildReels,
+  RUSH_STAGE_MULT,
+  RUSH_STAGE_NAME,
   SYMBOL_REWARD,
   SYMBOL_STAT,
   matchSymbol,
@@ -26,6 +30,7 @@ import {
 } from "@/data/basics";
 import { JOBS, JOB_MAP, type Job } from "@/data/jobs";
 import { EVENTS } from "@/data/events";
+import { ACHIEVEMENTS } from "@/data/meta";
 
 export const SAVE_VERSION = 1;
 export const START_AGE = 18;
@@ -39,6 +44,8 @@ export function cloneState(s: GameState): GameState {
     assets: { ...s.assets },
     family: { ...s.family, children: [...s.family.children] },
     mode: s.mode ? { ...s.mode } : null,
+    rush: s.rush ? { ...s.rush } : null,
+    album: [...s.album],
     pendingSpin: s.pendingSpin
       ? {
           ...s.pendingSpin,
@@ -231,6 +238,14 @@ export function createGame(
     },
     policy: "balance",
     mode: null,
+    rush: null,
+    omen: false,
+    bonusSpinsTotal: 0,
+    rushSeries: 0,
+    album: [],
+    repJobId: null,
+    challengeId: null,
+    maxSalary: 0,
     economy: "normal",
     economyYears: 3,
     pendingSpin: null,
@@ -241,6 +256,8 @@ export function createGame(
     totalWins: 0,
     jackpots: 0,
     superJackpots: 0,
+    kakuhenEntries: 0,
+    kakuhenTurns: 0,
     maxRush: 0,
     rushTurns: 0,
     bankruptcies: 0,
@@ -357,6 +374,7 @@ export function takeJob(s: GameState, jobId: string): GameState {
 const MODES: Record<string, { name: string; min: number; max: number }> = {
   rush: { name: "人生絶頂RUSH", min: 5, max: 10 },
   "super-rush": { name: "SUPER JACKPOT RUSH", min: 7, max: 12 },
+  kakuhen: { name: "人生確変", min: 5, max: 10 },
   mote: { name: "モテ期", min: 3, max: 6 },
   genius: { name: "天才覚醒", min: 3, max: 6 },
   narikin: { name: "成金モード", min: 3, max: 5 },
@@ -372,6 +390,7 @@ export function modePriority(id: string): number {
     {
       "super-rush": 100,
       god: 90,
+      kakuhen: 85,
       comeback: 80,
       rush: 70,
       golden: 60,
@@ -384,10 +403,11 @@ export function modePriority(id: string): number {
     }[id] ?? 0
   );
 }
-function enterMode(st: GameState, rng: Rng, id: string): void {
+export function enterMode(st: GameState, rng: Rng, id: string): void {
   const def = MODES[id];
   if (!def) return;
   if (st.mode && modePriority(st.mode.id) > modePriority(id)) return;
+  const freshKakuhen = id === "kakuhen" && st.mode?.id !== "kakuhen";
   st.mode = { id, name: def.name, remaining: rng.int(def.min, def.max) };
   st.history.push({
     age: st.age,
@@ -396,6 +416,91 @@ function enterMode(st: GameState, rng: Rng, id: string): void {
   });
   if (id === "god") st.flags.modeGod = true;
   if (id === "bottom") st.flags.modeBottom = true;
+  if (id === "kakuhen") {
+    st.flags.kakuhen = true;
+    if (freshKakuhen) st.kakuhenEntries++;
+  }
+}
+
+// ---------- Album (2.0): snapshots of major life moments, never overwritten ----------
+const ALBUM_KINDS = new Set([
+  "mode",
+  "kakuhen",
+  "family",
+  "bankrupt",
+  "revival",
+  "promotion",
+  "asset",
+  "rush",
+  "event",
+]);
+export function pushAlbum(
+  st: GameState,
+  kind: string,
+  title: string,
+  text: string,
+): void {
+  if (!ALBUM_KINDS.has(kind)) return;
+  if (st.album.length >= 60) return;
+  st.album.push({
+    age: st.age,
+    kind,
+    title,
+    text,
+    jobTitle: st.jobTitle,
+    netWorth: netWorth(st.assets),
+  });
+}
+
+// ---------- RUSH hierarchy (2.0): omen -> CHANCE -> RUSH -> SUPER -> GOD -> AWAKENING ----------
+export const RUSH_KIND_NAME: Record<string, string> = {
+  normal: "",
+  comeback: "逆転RUSH",
+  love: "恋愛RUSH",
+  bubble: "投資バブルRUSH",
+  career: "出世RUSH",
+  genius: "天才覚醒RUSH",
+  ura: "裏RUSH",
+  narikin: "成金RUSH",
+};
+export function rollRushKind(st: GameState, rng: Rng): string {
+  const cand: [string, number][] = [["normal", 62]];
+  if (netWorth(st.assets) < 0 || st.bankruptcies > 0)
+    cand.push(["comeback", 8]);
+  if (st.family.status === "single" || st.family.status === "dating")
+    cand.push(["love", 7]);
+  if (st.assets.stocks >= 1000000) cand.push(["bubble", 7]);
+  if (st.jobId !== "unemployed" && st.jobId !== "retired")
+    cand.push(["career", 7]);
+  if (st.stats.intelligence >= 70) cand.push(["genius", 6]);
+  if (st.assets.cash >= 50000000) cand.push(["narikin", 5]);
+  cand.push(["ura", 3]);
+  const total = cand.reduce((a, c) => a + c[1], 0);
+  let roll = rng.next() * total;
+  for (const [k, w] of cand) {
+    roll -= w;
+    if (roll <= 0) return k;
+  }
+  return "normal";
+}
+export function startChance(st: GameState, rng: Rng): void {
+  if (st.rush) return;
+  const kind = rollRushKind(st, rng);
+  st.rush = {
+    stage: "chance",
+    kind,
+    kindName: RUSH_KIND_NAME[kind] ?? "",
+    spinsLeft: 3,
+    seriesSpins: 0,
+    totalReward: 0,
+  };
+  st.rushSeries++;
+  st.omen = false;
+  st.history.push({
+    age: st.age,
+    text: `${st.rush.kindName || "人生CHANCE"}突入！ボーナススピン3回`,
+    kind: "rush",
+  });
 }
 
 export interface SpinCommit {
@@ -496,6 +601,11 @@ export function commitSpin(prev: GameState): SpinCommit {
     (st.assets.debt + st.assets.mortgage - st.assets.cash > 0 ||
       netWorth(st.assets) < 0) &&
     outcome === "jackpot";
+  // 人生確変 entry: JACKPOT / SUPER always, rare outcomes sometimes.
+  const kakuhenEnter =
+    outcome === "jackpot" ||
+    outcome === "super" ||
+    (outcome === "rare" && rng.chance(0.3));
   const spin: PendingSpin = {
     spinId,
     outcome,
@@ -505,6 +615,8 @@ export function commitSpin(prev: GameState): SpinCommit {
     label,
     rank,
     rushEnter: outcome === "rush" || outcome === "super",
+    kakuhenEnter,
+    bonus: false,
     claimed: true,
   };
   st.pendingSpin = spin;
@@ -518,6 +630,7 @@ export function applySpin(
   rngFx?: Rng,
 ): { state: GameState; event: LifeEvent | null } {
   const st = cloneState(prev);
+  const histStart = st.history.length;
   const spin = st.pendingSpin;
   if (!spin || !spin.claimed) return { state: st, event: null };
   const rng = new Rng(0);
@@ -542,8 +655,30 @@ export function applySpin(
     text: `【${spin.label}】${spin.cashDelta >= 0 ? "+" : ""}${Math.round(spin.cashDelta / 10000)}万円`,
     kind: "spin",
   });
-  if (spin.rushEnter)
-    enterMode(st, rng, spin.outcome === "super" ? "super-rush" : "rush");
+  if (spin.outcome === "super") {
+    startChance(st, rng);
+  } else if (spin.outcome === "rush") {
+    if (st.omen) startChance(st, rng);
+    else {
+      st.omen = true;
+      st.history.push({
+        age: st.age,
+        text: "前兆…空気がざわついている。フィーバーの気配！",
+        kind: "omen",
+      });
+    }
+  } else if (spin.outcome === "jackpot") {
+    st.omen = true;
+  }
+  if (spin.kakuhenEnter) {
+    enterMode(st, rng, "kakuhen");
+    if (st.mode?.id === "kakuhen")
+      st.history.push({
+        age: st.age,
+        text: "人生確変に突入！しばらくの間、幸運が味方し続ける",
+        kind: "kakuhen",
+      });
+  }
   const inDebt777 = netWorth(st.assets) < 0 && spin.outcome === "jackpot";
   if (inDebt777) {
     st.flags.revival777 = true;
@@ -638,8 +773,10 @@ export function applySpin(
 
   // --- annual settlement ---
   const ecoMult = ECONOMY_MULT[st.economy];
-  const salaryIncome =
-    st.educationYearsLeft > 0 ? 0 : Math.round(st.assets.salary * ecoMult);
+  const salaryIncome = Math.round(
+    (st.educationYearsLeft > 0 ? 0 : st.assets.salary * ecoMult) *
+      (st.mode?.id === "kakuhen" ? 1.2 : 1), // 人生確変: 年収ボーナス+20%
+  );
   const partnerIncome =
     st.family.status === "married" || st.family.status === "cohabiting"
       ? st.family.partnerIncome
@@ -792,6 +929,7 @@ export function applySpin(
       st.rushTurns++;
       st.maxRush = Math.max(st.maxRush, st.rushTurns);
     }
+    if (st.mode.id === "kakuhen") st.kakuhenTurns++;
     if (st.mode.remaining <= 0) {
       st.history.push({
         age: st.age,
@@ -849,7 +987,209 @@ export function applySpin(
     st.phase = "RESULT";
   } else st.phase = event ? "EVENT" : "IDLE";
   if (event) st.pendingEventId = event.id;
+  // album: record major moments from this year's history entries
+  st.maxSalary = Math.max(st.maxSalary, st.assets.salary);
+  for (let i = histStart; i < st.history.length; i++) {
+    const he = st.history[i];
+    if (he.kind === "spin" && he.text.includes("JACKPOT"))
+      pushAlbum(st, "rush", he.text, he.text);
+    else pushAlbum(st, he.kind, he.text, he.text);
+  }
   return { state: st, event };
+}
+
+export interface BonusCommit {
+  state: GameState;
+  spin: PendingSpin;
+}
+export type RushEventType =
+  "none" | "promote" | "continue" | "end" | "pullback";
+export interface BonusResult {
+  state: GameState;
+  rushEvent: RushEventType;
+  stageName: string;
+}
+
+/** Draw a bonus spin (RUSH series). Does NOT advance age or run annual settlement. */
+export function commitBonusSpin(prev: GameState): BonusCommit {
+  const st = cloneState(prev);
+  const rng = new Rng(0);
+  rng.setState(st.rngState);
+  if (!st.rush) return { state: st, spin: st.pendingSpin! };
+  const outcome = drawBonusOutcome(rng, st.rush.stage, st.rush.kind);
+  const symbols = buildReels(rng, st, outcome);
+  const spinId = `${st.seed}-B${st.bonusSpinsTotal + 1}`;
+  if (
+    st.pendingSpin &&
+    st.pendingSpin.spinId === spinId &&
+    st.pendingSpin.claimed
+  ) {
+    return { state: st, spin: st.pendingSpin };
+  }
+  const mult = RUSH_STAGE_MULT[st.rush.stage] ?? 1;
+  const matched = matchSymbol(symbols);
+  const pair = !matched && isPair(symbols);
+  let cash = 0;
+  let label = "ボーナススピン";
+  let rank = "NORMAL";
+  const statDelta: Partial<Stats> = {};
+  if (outcome === "super") {
+    cash = Math.round((50000000 + rng.int(0, 100) * 1000000) * mult);
+    label = "SUPER JACKPOT";
+    rank = "LEGENDARY";
+  } else if (outcome === "jackpot") {
+    cash = Math.round((20000000 + rng.int(0, 50) * 1000000) * mult);
+    label = "JACKPOT";
+    rank = "PREMIUM";
+  } else if (matched) {
+    const base = SYMBOL_REWARD[matched] ?? 100000;
+    cash = Math.round(base * (outcome === "rare" ? 6 : 2.5) * mult);
+    label = `${matched} 3つ揃い`;
+    rank = outcome === "rare" ? "HOT" : "CHANCE";
+    const sk = SYMBOL_STAT[matched];
+    if (sk) statDelta[sk] = (statDelta[sk] ?? 0) + 3;
+  } else if (pair) {
+    const sym =
+      symbols.find((x) => symbols.filter((y) => y === x).length >= 2) ??
+      symbols[0];
+    cash = Math.round((SYMBOL_REWARD[sym] ?? 50000) * 0.6 * mult);
+    label = "2つ揃い";
+  } else if (outcome === "trouble") {
+    cash = -rng.int(5, 30) * 10000;
+    label = "トラブル";
+    statDelta.stress = 3;
+  } else {
+    cash = rng.int(0, 10) * 10000;
+    label = "ボーナス";
+  }
+  const spin: PendingSpin = {
+    spinId,
+    outcome,
+    symbols,
+    cashDelta: cash,
+    statDelta,
+    label,
+    rank,
+    rushEnter: false,
+    kakuhenEnter: false,
+    bonus: true,
+    claimed: true,
+  };
+  st.pendingSpin = spin;
+  st.bonusSpinsTotal++;
+  st.rngState = rng.getState();
+  return { state: st, spin };
+}
+
+/** Apply a bonus spin: rewards only — no age, no settlement, no annual event. */
+export function applyBonusSpin(prev: GameState): BonusResult {
+  const st = cloneState(prev);
+  const spin = st.pendingSpin;
+  if (!spin || !spin.bonus || !st.rush)
+    return { state: st, rushEvent: "none", stageName: "" };
+  const rng = new Rng(0);
+  rng.setState(st.rngState);
+  st.assets.cash += spin.cashDelta;
+  st.stats = applyStats(st.stats, spin.statDelta);
+  const rush = st.rush;
+  rush.spinsLeft--;
+  rush.seriesSpins++;
+  rush.totalReward += Math.max(0, spin.cashDelta);
+  st.history.push({
+    age: st.age,
+    text: `【${RUSH_STAGE_NAME[rush.stage]}】${spin.label} ${spin.cashDelta >= 0 ? "+" : ""}${Math.round(spin.cashDelta / 10000)}万円`,
+    kind: "bonus",
+  });
+  let rushEvent: RushEventType = "none";
+  const stageName = RUSH_STAGE_NAME[rush.stage];
+  if (rush.spinsLeft <= 0) {
+    const capped = rush.seriesSpins >= 30;
+    const promoteTo = (stage: RushState["stage"], spins: number) => {
+      rush.stage = stage;
+      rush.spinsLeft = spins;
+      rushEvent = "promote";
+      st.history.push({
+        age: st.age,
+        text: `${RUSH_STAGE_NAME[stage]}へ昇格！`,
+        kind: "rush",
+      });
+      pushAlbum(
+        st,
+        "rush",
+        `${RUSH_STAGE_NAME[stage]}昇格`,
+        `${rush.kindName || RUSH_STAGE_NAME[stage]}へ昇格した`,
+      );
+    };
+    const continueWith = (spins: number) => {
+      rush.spinsLeft = spins;
+      rushEvent = "continue";
+      st.history.push({
+        age: st.age,
+        text: `${stageName}継続！ +${spins}スピン`,
+        kind: "rush",
+      });
+    };
+    const endSeries = () => {
+      // pullback lottery: a finished series can be pulled back into CHANCE
+      if (!capped && rush.seriesSpins < 28 && rng.chance(0.08)) {
+        rush.stage = "chance";
+        rush.spinsLeft = 3;
+        rushEvent = "pullback";
+        st.history.push({
+          age: st.age,
+          text: "引き戻し！人生CHANCEに復活した",
+          kind: "rush",
+        });
+        return;
+      }
+      st.maxRush = Math.max(st.maxRush, rush.seriesSpins);
+      st.history.push({
+        age: st.age,
+        text: `${stageName}終了。シリーズ獲得 ${Math.round(rush.totalReward / 10000)}万円（${rush.seriesSpins}スピン）`,
+        kind: "rush",
+      });
+      pushAlbum(
+        st,
+        "rush",
+        `${stageName}終了`,
+        `${rush.seriesSpins}スピンで${Math.round(rush.totalReward / 10000)}万円を獲得した`,
+      );
+      st.rush = null;
+      rushEvent = "end";
+    };
+    if (capped) endSeries();
+    else if (rush.stage === "chance") {
+      if (rng.chance(0.6)) promoteTo("rush", 5);
+      else endSeries();
+    } else if (rush.stage === "rush") {
+      if (rng.chance(0.22)) promoteTo("super", 5);
+      else if (rng.chance(0.5)) continueWith(5);
+      else endSeries();
+    } else if (rush.stage === "super") {
+      if (rng.chance(0.18)) promoteTo("god", 5);
+      else if (rng.chance(0.45)) continueWith(5);
+      else endSeries();
+    } else if (rush.stage === "god") {
+      if (rng.chance(0.14)) promoteTo("awakening", 5);
+      else if (rng.chance(0.4)) continueWith(5);
+      else endSeries();
+    } else {
+      if (rng.chance(0.35)) continueWith(5);
+      else endSeries();
+    }
+  }
+  st.peakNetWorth = Math.max(st.peakNetWorth, netWorth(st.assets));
+  st.rngState = rng.getState();
+  if (st.gameOver && !st.rush) st.phase = "RESULT";
+  return { state: st, rushEvent, stageName };
+}
+
+export function representativeJobName(s: GameState): string {
+  if (s.repJobId) {
+    const j = JOB_MAP.get(s.repJobId);
+    if (j) return j.name;
+  }
+  return s.peakJobName;
 }
 
 export function eventEligible(s: GameState, e: LifeEvent): boolean {
@@ -873,6 +1213,9 @@ export function eventEligible(s: GameState, e: LifeEvent): boolean {
   if (c.inDebt && netWorth(s.assets) >= 0) return false;
   if (c.employed && (s.jobId === "unemployed" || s.jobId === "retired"))
     return false;
+  if (c.mode && s.mode?.id !== c.mode) return false;
+  if (c.flag && !s.flags[c.flag]) return false;
+  if (c.notFlag && s.flags[c.notFlag]) return false;
   if (c.jobId && s.jobId !== c.jobId) return false;
   if (c.jobCategory) {
     const j = JOB_MAP.get(s.jobId);
@@ -882,7 +1225,8 @@ export function eventEligible(s: GameState, e: LifeEvent): boolean {
 }
 
 export function drawEvent(s: GameState, rng: Rng): LifeEvent | null {
-  const baseRate = s.policy === "love" ? 0.62 : 0.5;
+  const baseRate =
+    s.mode?.id === "kakuhen" ? 0.68 : s.policy === "love" ? 0.62 : 0.5;
   if (!rng.chance(baseRate)) return null;
   const pool = EVENTS.filter((e) => eventEligible(s, e));
   if (pool.length === 0) return null;
@@ -915,7 +1259,9 @@ export function applyEventChoice(
   if (cost > 0) st.assets.cash -= cost;
   if (choice.successRate !== undefined) {
     const bonus =
-      (st.stats.luck - 50) / 500 + (st.stats.intelligence - 50) / 800;
+      (st.stats.luck - 50) / 500 +
+      (st.stats.intelligence - 50) / 800 +
+      (st.mode?.id === "kakuhen" ? 0.15 : 0); // 人生確変: 好結果寄り補正
     success = rng.chance(
       Math.min(0.95, Math.max(0.05, choice.successRate + bonus)),
     );
@@ -924,6 +1270,8 @@ export function applyEventChoice(
       text = choice.fail.text;
     }
   }
+  if (eff.setFlag) st.flags[eff.setFlag] = true;
+  if (eff.mode) enterMode(st, rng, eff.mode);
   if (eff.cash) st.assets.cash += eff.cash;
   if (eff.debt) st.assets.debt = Math.max(0, st.assets.debt + eff.debt);
   if (eff.stocksPct && st.assets.stocks > 0)
@@ -981,6 +1329,11 @@ export function applyEventChoice(
     st.flags.pet = true;
   }
   st.history.push({ age: st.age, text: `${ev.title}：${text}`, kind: "event" });
+  if (
+    ev.rarity >= 3 ||
+    ["結婚", "子育て", "離婚", "逆転", "連鎖", "確変"].includes(ev.category)
+  )
+    pushAlbum(st, "event", ev.title, text);
   st.lastEventText = text;
   st.pendingEventId = null;
   st.phase = st.gameOver ? "RESULT" : "IDLE";
@@ -1016,6 +1369,7 @@ export function buyProperty(
     text: `${def.name}を${useLoan ? "ローンで" : "一括で"}購入`,
     kind: "asset",
   });
+  pushAlbum(st, "asset", `${def.name}を購入`, `${def.name}を手に入れた`);
   return st;
 }
 export function sellProperty(prev: GameState): GameState {
@@ -1198,6 +1552,9 @@ export function checkAchievements(s: GameState): string[] {
   push(s.jackpots >= 1, "jackpot-1");
   push(s.jackpots >= 3, "jackpot-3");
   push(s.superJackpots >= 1, "super-jackpot");
+  push(s.kakuhenEntries >= 1, "kakuhen-1");
+  push(s.kakuhenEntries >= 3, "kakuhen-3");
+  push(s.kakuhenTurns >= 20, "kakuhen-20");
   push(s.maxRush >= 1, "rush-1");
   push(s.family.marriages >= 1, "marry-1");
   push(s.family.marriages >= 2, "marry-2");
@@ -1236,6 +1593,42 @@ export function checkAchievements(s: GameState): string[] {
   const born = s.history.filter((h) => h.text.includes("子どもが誕生")).length;
   push(born >= 1, "kids-1");
   push(born >= 3, "kids-3");
-  return got;
+  // Generic evaluation of data-driven achievement checks (meta.ts):
+  // patterns "jobsSeen.<id>", "flags.<name>", "<metric>>=<n>".
+  const metrics: Record<string, number> = {
+    spins: s.spins,
+    age: s.age,
+    peakNetWorth: s.peakNetWorth,
+    maxDebt: s.maxDebt,
+    bankruptcies: s.bankruptcies,
+    jackpots: s.jackpots,
+    superJackpots: s.superJackpots,
+    kakuhenEntries: s.kakuhenEntries,
+    kakuhenTurns: s.kakuhenTurns,
+    marriages: s.family.marriages,
+    childrenBorn: born,
+    children: s.family.children.length,
+    eventsSeen: s.seenEvents.length,
+    jobKinds: s.seenJobs.length,
+    totalWins: s.totalWins,
+    lifetimeIncome: s.assets.lifetimeIncome,
+    albumEntries: s.album.length,
+    maxRush: s.maxRush,
+    rushSeries: s.rushSeries,
+    bonusSpins: s.bonusSpinsTotal,
+  };
+  for (const a of ACHIEVEMENTS) {
+    const c = a.check;
+    if (c.startsWith("jobsSeen."))
+      push(s.seenJobs.includes(c.slice("jobsSeen.".length)), a.id);
+    else if (c.startsWith("flags."))
+      push(s.flags[c.slice("flags.".length)] === true, a.id);
+    else {
+      const m = c.match(/^([a-zA-Z]+)>=(\d+)$/);
+      if (m && metrics[m[1]] !== undefined)
+        push(metrics[m[1]] >= Number(m[2]), a.id);
+    }
+  }
+  return Array.from(new Set(got));
 }
 export { TALENT_MAP, JOBS };

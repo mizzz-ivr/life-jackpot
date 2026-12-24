@@ -107,6 +107,24 @@ export interface ModeState {
   name: string;
   remaining: number;
 }
+export type RushStage = "chance" | "rush" | "super" | "god" | "awakening";
+export interface RushState {
+  stage: RushStage;
+  /** flavor variant: normal / comeback / love / bubble / career / genius /ura / narikin */
+  kind: string;
+  kindName: string;
+  spinsLeft: number;
+  seriesSpins: number;
+  totalReward: number;
+}
+export interface AlbumEntry {
+  age: number;
+  kind: string;
+  title: string;
+  text: string;
+  jobTitle: string;
+  netWorth: number;
+}
 export interface HistoryEntry {
   age: number;
   text: string;
@@ -126,6 +144,8 @@ export interface PendingSpin {
   label: string;
   rank: string;
   rushEnter: boolean;
+  kakuhenEnter: boolean;
+  bonus: boolean;
   claimed: boolean;
 }
 
@@ -153,6 +173,14 @@ export interface GameState {
   family: Family;
   policy: Policy;
   mode: ModeState | null;
+  rush: RushState | null;
+  omen: boolean;
+  bonusSpinsTotal: number;
+  rushSeries: number;
+  album: AlbumEntry[];
+  repJobId: string | null;
+  challengeId: string | null;
+  maxSalary: number;
   economy: EconomyState;
   economyYears: number;
   pendingSpin: PendingSpin | null;
@@ -163,6 +191,8 @@ export interface GameState {
   totalWins: number;
   jackpots: number;
   superJackpots: number;
+  kakuhenEntries: number;
+  kakuhenTurns: number;
   maxRush: number;
   rushTurns: number;
   bankruptcies: number;
@@ -185,14 +215,17 @@ export interface Effect {
   debt?: number;
   stocksPct?: number;
   happiness?: number;
+  /** Enter a special mode (e.g. "kakuhen") when this outcome is applied. */
+  mode?: string;
 }
+export type EventOutcome = Effect & { text: string; setFlag?: string };
 export interface EventChoice {
   label: string;
   desc: string;
   cost?: number;
   successRate?: number;
-  success: Effect & { text: string };
-  fail?: Effect & { text: string };
+  success: EventOutcome;
+  fail?: EventOutcome;
 }
 export interface LifeEvent {
   id: string;
@@ -215,6 +248,12 @@ export interface LifeEvent {
     education?: Education[];
     inDebt?: boolean;
     employed?: boolean;
+    /** Only while this special mode is active (e.g. "kakuhen"). */
+    mode?: string;
+    /** Requires a story flag set by an earlier event choice (chain events). */
+    flag?: string;
+    /** Excluded while this story flag is set. */
+    notFlag?: string;
   };
   choices: EventChoice[];
 }

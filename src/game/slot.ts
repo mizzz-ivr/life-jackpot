@@ -134,6 +134,15 @@ export function adjustedTable(s: GameState): Record<OutcomeKind, number> {
       t.jackpot += 1;
       t.normal -= 9;
     }
+    if (s.mode.id === "kakuhen") {
+      // 人生確変: high-tier outcomes roughly x3, trouble suppressed
+      t.triple += 12;
+      t.rare += 8;
+      t.jackpot += 1.1;
+      t.super += 0.1;
+      t.trouble = Math.max(0.5, t.trouble - 2.5);
+      t.normal -= 18.7;
+    }
   }
   // clamp negatives then normalize to 100
   let sum = 0;
@@ -149,6 +158,91 @@ export function adjustedTable(s: GameState): Record<OutcomeKind, number> {
 
 export function drawOutcome(rng: Rng, s: GameState): OutcomeKind {
   const t = adjustedTable(s);
+  let roll = rng.next() * 100;
+  for (const k of Object.keys(t) as OutcomeKind[]) {
+    roll -= t[k];
+    if (roll <= 0) return k;
+  }
+  return "normal";
+}
+
+// ---------- Bonus spins (RUSH hierarchy, 2.0) ----------
+export const RUSH_STAGE_NAME: Record<string, string> = {
+  chance: "人生CHANCE",
+  rush: "人生絶頂RUSH",
+  super: "超人生絶頂RUSH",
+  god: "神域RUSH",
+  awakening: "人生完全覚醒",
+};
+export const RUSH_STAGE_MULT: Record<string, number> = {
+  chance: 1,
+  rush: 1,
+  super: 1.5,
+  god: 2,
+  awakening: 3,
+};
+export function bonusTable(
+  stage: string,
+  kind: string,
+): Record<OutcomeKind, number> {
+  const t: Record<OutcomeKind, number> = { ...BASE_TABLE };
+  if (stage === "chance") {
+    t.triple += 6;
+    t.rare += 4;
+    t.jackpot += 0.6;
+    t.normal -= 10.6;
+  } else if (stage === "rush") {
+    t.triple += 10;
+    t.rare += 6;
+    t.jackpot += 1.2;
+    t.normal -= 17.2;
+  } else if (stage === "super") {
+    t.triple += 13;
+    t.rare += 9;
+    t.jackpot += 2.2;
+    t.super += 0.25;
+    t.normal -= 24.45;
+  } else if (stage === "god") {
+    t.triple += 15;
+    t.rare += 11;
+    t.jackpot += 3.2;
+    t.super += 0.7;
+    t.trouble = 1;
+    t.normal -= 28.9;
+  } else if (stage === "awakening") {
+    t.triple += 17;
+    t.rare += 13;
+    t.jackpot += 4.5;
+    t.super += 1.4;
+    t.trouble = 0.5;
+    t.normal -= 33.4;
+  }
+  if (kind === "bubble") t.rare += 3;
+  if (kind === "career") t.triple += 2;
+  if (kind === "genius") t.rare += 2;
+  if (kind === "love") t.pair += 4;
+  if (kind === "narikin") t.jackpot += 0.5;
+  if (kind === "comeback") t.jackpot += 0.8;
+  if (kind === "ura") {
+    t.super += 0.4;
+    t.trouble += 2;
+  }
+  let sum = 0;
+  (Object.keys(t) as OutcomeKind[]).forEach((k) => {
+    t[k] = Math.max(0.01, t[k]);
+    sum += t[k];
+  });
+  (Object.keys(t) as OutcomeKind[]).forEach((k) => {
+    t[k] = (t[k] / sum) * 100;
+  });
+  return t;
+}
+export function drawBonusOutcome(
+  rng: Rng,
+  stage: string,
+  kind: string,
+): OutcomeKind {
+  const t = bonusTable(stage, kind);
   let roll = rng.next() * 100;
   for (const k of Object.keys(t) as OutcomeKind[]) {
     roll -= t[k];

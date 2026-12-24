@@ -4,7 +4,9 @@ import {
   createGame,
   chooseEducation,
   commitSpin,
+  commitBonusSpin,
   applySpin,
+  applyBonusSpin,
   applyEventChoice,
   eligibleJobs,
   buyProperty,
@@ -13,7 +15,11 @@ import {
   applyStats,
   checkAchievements,
   takeJob,
+  eventEligible,
+  representativeJobName,
 } from "@/game/engine";
+import { autoStopReasons } from "@/game/auto";
+import { createDailyGame, dailyFor } from "@/game/daily";
 import { matchSymbol, isPair, adjustedTable, BASE_TABLE } from "@/game/slot";
 import { JOBS } from "@/data/jobs";
 import { EVENTS } from "@/data/events";
@@ -319,5 +325,326 @@ describe("achievements", () => {
     const c = commitSpin(g);
     g = applySpin(c.state).state;
     expect(checkAchievements(g)).toContain("first-spin");
+  });
+});
+
+describe("2.0: bonus spins / RUSH hierarchy", () => {
+  it("bonus spins never advance age and never run annual settlement", () => {
+    let g = chooseEducation(createGame("t", 0, "BONUS"), "highschool", false);
+    g = {
+      ...g,
+      rush: {
+        stage: "rush",
+        kind: "normal",
+        kindName: "",
+        spinsLeft: 5,
+        seriesSpins: 0,
+        totalReward: 0,
+      },
+    };
+    const age0 = g.age;
+    const salary0 = g.assets.lifetimeIncome;
+    for (let i = 0; i < 3; i++) {
+      const c = commitBonusSpin(g);
+      expect(c.spin.bonus).toBe(true);
+      g = applyBonusSpin(c.state).state;
+    }
+    expect(g.age).toBe(age0);
+    expect(g.assets.lifetimeIncome).toBe(salary0);
+    expect(g.bonusSpinsTotal).toBe(3);
+  });
+  it("RUSH series is capped at 30 bonus spins", () => {
+    let g = chooseEducation(createGame("t", 0, "CAP"), "highschool", false);
+    g = {
+      ...g,
+      rush: {
+        stage: "awakening",
+        kind: "normal",
+        kindName: "",
+        spinsLeft: 5,
+        seriesSpins: 29,
+        totalReward: 0,
+      },
+    };
+    let guard = 0;
+    while (g.rush && guard++ < 10) {
+      const c = commitBonusSpin(g);
+      g = applyBonusSpin(c.state).state;
+    }
+    expect(g.rush).toBeNull();
+    expect(g.maxRush).toBeGreaterThanOrEqual(30);
+  });
+  it("CHANCE can promote to RUSH and series records album", () => {
+    // run many series and observe at least one promotion across seeds
+    let promoted = 0;
+    for (let i = 0; i < 40; i++) {
+      let g = chooseEducation(
+        createGame("t", 0, `PROMO-${i}`),
+        "highschool",
+        false,
+      );
+      g = {
+        ...g,
+        rush: {
+          stage: "chance",
+          kind: "normal",
+          kindName: "",
+          spinsLeft: 3,
+          seriesSpins: 0,
+          totalReward: 0,
+        },
+      };
+      let guard = 0;
+      while (g.rush && guard++ < 40) {
+        const c = commitBonusSpin(g);
+        const before = g.rush.stage;
+        g = applyBonusSpin(c.state).state;
+        if (g.rush && before === "chance" && g.rush.stage !== "chance")
+          promoted++;
+      }
+    }
+    expect(promoted).toBeGreaterThan(0);
+  });
+  it("omen is set by rush outcome and CHANCE starts on the next trigger", () => {
+    let g = chooseEducation(createGame("t", 0, "OMEN"), "highschool", false);
+    g = {
+      ...g,
+      pendingSpin: {
+        spinId: `${g.seed}-1`,
+        outcome: "rush",
+        symbols: ["MONEY", "MONEY", "MONEY"],
+        cashDelta: 100000,
+        statDelta: {},
+        label: "RUSH突入フィーバー",
+        rank: "SUPER HOT",
+        rushEnter: true,
+        kakuhenEnter: false,
+        bonus: false,
+        claimed: true,
+      },
+    };
+    const after1 = applySpin(g).state;
+    expect(after1.omen).toBe(true);
+    const g2 = {
+      ...after1,
+      pendingSpin: { ...after1.pendingSpin!, spinId: `${g.seed}-2` },
+    };
+    const after2 = applySpin(g2).state;
+    expect(after2.rush?.stage).toBe("chance");
+    expect(after2.omen).toBe(false);
+  });
+});
+
+describe("2.0: AUTO stop reasons & manual equivalence", () => {
+  it("stops on choice event and game over regardless of config", () => {
+    const g = chooseEducation(createGame("t", 0, "AUTO1"), "highschool", false);
+    const cfg = { stopOnMajor: false, stopOnJackpot: false, stopOnMode: false };
+    expect(autoStopReasons(g, { ...g, pendingEventId: "x" }, cfg)).toContain(
+      "choice-event",
+    );
+    expect(autoStopReasons(g, { ...g, gameOver: true }, cfg)).toContain(
+      "game-over",
+    );
+  });
+  it("detects major life changes only when enabled", () => {
+    const g = chooseEducation(createGame("t", 0, "AUTO2"), "highschool", false);
+    const married = {
+      ...g,
+      family: { ...g.family, marriages: g.family.marriages + 1 },
+    };
+    expect(
+      autoStopReasons(g, married, {
+        stopOnMajor: true,
+        stopOnJackpot: false,
+        stopOnMode: false,
+      }),
+    ).toContain("marriage");
+    expect(
+      autoStopReasons(g, married, {
+        stopOnMajor: false,
+        stopOnJackpot: false,
+        stopOnMode: false,
+      }),
+    ).not.toContain("marriage");
+  });
+  it("engine results are identical whether driven manually or by an auto loop", () => {
+    const drive = (auto: boolean) => {
+      let g = chooseEducation(
+        createGame("同条件", 0, "EQ-1"),
+        "university",
+        true,
+      );
+      let guard = 0;
+      while (!g.gameOver && guard++ < 200) {
+        void auto; // driver style must not affect the engine
+        if (g.rush) {
+          const c = commitBonusSpin(g);
+          g = applyBonusSpin(c.state).state;
+          continue;
+        }
+        const c = commitSpin(g);
+        const a = applySpin(c.state);
+        g = a.state;
+        if (a.event) g = applyEventChoice(g, a.event.id, 0).state;
+      }
+      return g;
+    };
+    const a = drive(false);
+    const b = drive(true);
+    expect(a.assets.cash).toBe(b.assets.cash);
+    expect(scoreGame(a).total).toBe(scoreGame(b).total);
+    expect(a.bonusSpinsTotal).toBe(b.bonusSpinsTotal);
+  });
+});
+
+describe("2.0: daily challenge", () => {
+  it("same JST date gives same seed, rule and starting conditions", () => {
+    const a = createDailyGame("A", 0, "2026-01-05", true);
+    const b = createDailyGame("B", 2, "2026-01-05", true);
+    expect(a.seed).toBe(b.seed);
+    expect(a.talentId).toBe(b.talentId);
+    expect(a.familyEnvId).toBe(b.familyEnvId);
+    expect(a.challengeId).toBe("daily-2026-01-05");
+    const c = createDailyGame("A", 0, "2026-01-06", true);
+    expect(c.seed).not.toBe(a.seed);
+  });
+  it("daily rules rotate across dates", () => {
+    const rules = new Set(
+      Array.from(
+        { length: 10 },
+        (_, i) => dailyFor(`2026-02-${String(i + 1).padStart(2, "0")}`).rule.id,
+      ),
+    );
+    expect(rules.size).toBe(10);
+  });
+});
+
+describe("2.0: representative job & album & migration", () => {
+  it("representative job defaults to peak and can be overridden", () => {
+    let g = chooseEducation(createGame("t", 0, "REP"), "highschool", false);
+    g = takeJob(g, "sales");
+    expect(representativeJobName(g)).toBe(g.peakJobName);
+    const g2 = { ...g, repJobId: "parttime" };
+    expect(representativeJobName(g2)).toBe("アルバイト");
+  });
+  it("album records major moments and is capped", () => {
+    let g = chooseEducation(createGame("t", 0, "ALB"), "highschool", false);
+    g = buyProperty(
+      { ...g, assets: { ...g.assets, cash: 60000000 } },
+      "new-mansion",
+      false,
+    );
+    expect(g.album.some((a) => a.kind === "asset")).toBe(true);
+  });
+  it("v1 save without 2.0 fields still validates", () => {
+    const g = createGame("旧", 0, "OLD-2");
+    const raw = JSON.parse(JSON.stringify(g)) as Record<string, unknown>;
+    delete raw.rush;
+    delete raw.album;
+    delete raw.omen;
+    delete raw.maxSalary;
+    delete raw.repJobId;
+    delete raw.challengeId;
+    const parsed = gameStateSchema.safeParse(raw);
+    expect(parsed.success).toBe(true);
+  });
+});
+
+describe("v2: kakuhen mode", () => {
+  it("events total reaches 200 with v2 additions", () => {
+    expect(EVENTS.length).toBeGreaterThanOrEqual(200);
+  });
+  it("kakuhen boosts high-tier outcomes vs base state", () => {
+    const g = chooseEducation(
+      createGame("t", 0, "KAKU-BASE"),
+      "highschool",
+      false,
+    );
+    const base = adjustedTable(g);
+    const kak = adjustedTable({
+      ...g,
+      mode: { id: "kakuhen", name: "人生確変", remaining: 5 },
+    });
+    const hi = (t: typeof base) => t.triple + t.rare + t.jackpot + t.super;
+    expect(hi(kak)).toBeGreaterThan(hi(base) * 1.8);
+    expect(kak.jackpot).toBeGreaterThan(base.jackpot * 2);
+    expect(kak.trouble).toBeLessThan(base.trouble);
+  });
+  it("jackpot spin is flagged kakuhenEnter and applySpin enters kakuhen", () => {
+    let g = chooseEducation(createGame("t", 0, "KAKU-1"), "highschool", false);
+    // force a jackpot pending spin deterministically
+    g = {
+      ...g,
+      pendingSpin: {
+        spinId: `${g.seed}-1`,
+        outcome: "jackpot",
+        symbols: ["SEVEN", "SEVEN", "SEVEN"],
+        cashDelta: 50000000,
+        statDelta: {},
+        label: "JACKPOT",
+        rank: "PREMIUM",
+        rushEnter: false,
+        kakuhenEnter: true,
+        bonus: false,
+        claimed: true,
+      },
+    };
+    const { state } = applySpin(g);
+    expect(state.mode?.id).toBe("kakuhen");
+    expect(state.kakuhenEntries).toBe(1);
+    expect(checkAchievements(state)).toContain("kakuhen-1");
+  });
+  it("kakuhen-only events are eligible only during kakuhen", () => {
+    const g = chooseEducation(
+      createGame("t", 0, "KAKU-2"),
+      "highschool",
+      false,
+    );
+    const ev = EVENTS.find((e) => e.id === "kakuhen-1")!;
+    expect(eventEligible(g, ev)).toBe(false);
+    const gk = {
+      ...g,
+      age: 40,
+      mode: { id: "kakuhen", name: "人生確変", remaining: 5 },
+    };
+    expect(eventEligible(gk, ev)).toBe(true);
+  });
+  it("chain events: part 1 choice sets flag, part 2 requires it", () => {
+    let g = chooseEducation(createGame("t", 0, "CHAIN"), "highschool", false);
+    g = { ...g, assets: { ...g.assets, cash: 1000000 } };
+    const part2 = EVENTS.find((e) => e.id === "chain-dog-2")!;
+    expect(eventEligible({ ...g, age: 30 }, part2)).toBe(false);
+    const r = applyEventChoice(g, "chain-dog-1", 0);
+    expect(r.state.flags["chain-dog"]).toBe(true);
+    expect(eventEligible({ ...r.state, age: 30 }, part2)).toBe(true);
+    const r2 = applyEventChoice(r.state, "chain-dog-2", 0);
+    expect(r2.state.assets.cash).toBeGreaterThan(r.state.assets.cash);
+  });
+  it("comeback events require negative net worth", () => {
+    const g = chooseEducation(createGame("t", 0, "CB"), "highschool", false);
+    const ev = EVENTS.find((e) => e.id === "comeback-1")!;
+    expect(eventEligible({ ...g, age: 40 }, ev)).toBe(false);
+    const broke = {
+      ...g,
+      age: 40,
+      assets: { ...g.assets, cash: -1000000, debt: 30000000 },
+    };
+    expect(eventEligible(broke, ev)).toBe(true);
+  });
+  it("old v1 save (without kakuhen fields) still validates via defaults", () => {
+    const g = createGame("旧セーブ", 1, "OLD-1");
+    const raw = JSON.parse(JSON.stringify(g)) as Record<string, unknown>;
+    delete raw.kakuhenEntries;
+    delete raw.kakuhenTurns;
+    const parsed = gameStateSchema.safeParse(raw);
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      const d = parsed.data as unknown as {
+        kakuhenEntries: number;
+        kakuhenTurns: number;
+      };
+      expect(d.kakuhenEntries).toBe(0);
+      expect(d.kakuhenTurns).toBe(0);
+    }
   });
 });

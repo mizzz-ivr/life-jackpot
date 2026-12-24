@@ -1,5 +1,5 @@
 "use client";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import {
   User,
   Briefcase,
@@ -7,7 +7,8 @@ import {
   Wallet,
   History,
   FastForward,
-  Gauge,
+  Play,
+  Square,
 } from "lucide-react";
 import { useStore } from "@/stores/gameStore";
 import { netWorth } from "@/game/types";
@@ -15,10 +16,16 @@ import { POLICY_INFO } from "@/game/slot";
 import type { Policy } from "@/game/types";
 import SlotMachine from "./SlotMachine";
 import Avatar, { bgFor } from "./Avatar";
+import Chara, { expressionForState } from "./Chara";
+import { RUSH_STAGE_NAME } from "@/game/slot";
+import { AUTO_SPEEDS, AUTO_COUNTS } from "@/game/auto";
 import Sheets from "./Sheets";
+import CelebrationOverlay from "./Celebration";
 import { fmtYen } from "@/lib/share";
 import { audio } from "@/lib/audio";
 import { EVENT_MAP } from "@/data/events";
+import { eventTier, EVENT_TIER_LABEL } from "@/game/eventTier";
+import confetti from "canvas-confetti";
 
 export default function GameScreen() {
   const {
@@ -35,6 +42,10 @@ export default function GameScreen() {
     settings,
     updateSettings,
     setScreen,
+    autoSpin,
+    autoLeft,
+    setAutoSpin,
+    celebration,
   } = useStore();
 
   useEffect(() => {
@@ -43,9 +54,70 @@ export default function GameScreen() {
     audio.seVolume = settings.seVolume;
     audio.muted = settings.muted;
     audio.startBgm(
-      s.mode ? "rush" : netWorth(s.assets) < 0 ? "pinch" : "normal",
+      s.rush
+        ? "rush"
+        : s.mode?.id === "kakuhen"
+          ? "kakuhen"
+          : s.mode
+            ? "rush"
+            : netWorth(s.assets) < 0
+              ? "pinch"
+              : "normal",
     );
-  }, [settings, s?.mode?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [settings, s?.mode?.id, s?.rush?.stage]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // --- auto spin loop: phase-linked (starts only after the previous spin,
+  // its event/celebration and save have fully settled). Never alters results.
+  useEffect(() => {
+    if (
+      !autoSpin ||
+      spinning ||
+      celebration ||
+      !s ||
+      (s.gameOver && !s.rush) ||
+      s.pendingEventId
+    )
+      return;
+    const delay = settings.simpleFx ? 300 : 750 / settings.speed;
+    const t = setTimeout(() => {
+      audio.init();
+      spin();
+    }, delay);
+    return () => clearTimeout(t);
+  }, [autoSpin, spinning, celebration, s, settings, spin]);
+
+  // AUTO never survives a hidden tab or a reload.
+  useEffect(() => {
+    const onVis = () => {
+      if (document.hidden && useStore.getState().autoSpin)
+        useStore.getState().setAutoSpin(false);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
+  // --- event modal tier sounds (S4) ---
+  const evForSound =
+    lastEvent ??
+    (s?.pendingEventId ? (EVENT_MAP.get(s.pendingEventId) ?? null) : null);
+  const evSoundRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!evForSound || spinning) return;
+    if (evSoundRef.current === evForSound.id) return;
+    evSoundRef.current = evForSound.id;
+    const tier = eventTier(evForSound);
+    if (tier === "ultra") {
+      audio.ultraEvent();
+      if (!settings.simpleFx)
+        confetti({
+          particleCount: 70,
+          spread: 80,
+          origin: { y: 0.6 },
+          colors: ["#FFD166", "#FF365D", "#37E7FF", "#A970FF"],
+        });
+    } else if (tier === "rare") audio.rareEvent();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [evForSound?.id, spinning]);
 
   if (!s)
     return (
@@ -61,6 +133,8 @@ export default function GameScreen() {
     lastEvent ??
     (s.pendingEventId ? (EVENT_MAP.get(s.pendingEventId) ?? null) : null);
   const inRush = s.mode?.id === "rush" || s.mode?.id === "super-rush";
+  const inKakuhen = s.mode?.id === "kakuhen";
+  const tier = ev ? eventTier(ev) : "normal";
 
   return (
     <div className="min-h-dvh max-w-6xl mx-auto px-3 sm:px-5 pb-24 lg:pb-6">
@@ -107,21 +181,53 @@ export default function GameScreen() {
           <div
             className={`rounded-3xl bg-gradient-to-b ${bg.grad} border border-white/10 p-3 flex items-center gap-3 mb-3`}
           >
-            <div className="lg:hidden">
-              <Avatar s={s} size={60} />
+            <div className="shrink-0 -my-1">
+              <Chara
+                age={s.age}
+                jobId={s.jobId}
+                avatar={s.avatar}
+                expression={expressionForState(s)}
+                size={64}
+              />
             </div>
             <div className="min-w-0">
               <p className="text-xs text-slate-300">
                 {bg.name}／{s.name}
               </p>
-              {s.mode ? (
-                <p
-                  className={`font-black ${inRush ? "text-[#FFD166]" : "text-[#A970FF]"}`}
-                >
-                  {s.mode.name} 残り{s.mode.remaining}年
+              {s.rush ? (
+                <span className="rainbow-frame inline-block rounded-full p-[2px]">
+                  <span className="block rounded-full bg-black/85 px-3 py-0.5 font-black text-white">
+                    {RUSH_STAGE_NAME[s.rush.stage]}
+                    {s.rush.kindName ? `（${s.rush.kindName}）` : ""} 残り
+                    {s.rush.spinsLeft}回
+                  </span>
+                </span>
+              ) : s.mode ? (
+                inKakuhen ? (
+                  <span className="rainbow-frame inline-block rounded-full p-[2px]">
+                    <span className="block rounded-full bg-black/85 px-3 py-0.5 font-black text-white">
+                      🌈 {s.mode.name} 残り{s.mode.remaining}年
+                    </span>
+                  </span>
+                ) : (
+                  <p
+                    className={`font-black ${inRush ? "text-[#FFD166]" : "text-[#A970FF]"}`}
+                  >
+                    {s.mode.name} 残り{s.mode.remaining}年
+                  </p>
+                )
+              ) : s.omen ? (
+                <p className="font-black text-[#A970FF] animate-pulse">
+                  ⚡ 前兆…何かが起こりそうだ
                 </p>
               ) : (
                 <p className="font-bold text-slate-200">通常モード</p>
+              )}
+              {s.rush && (
+                <p className="text-xs text-[#FFD166] font-bold">
+                  系列{s.rush.seriesSpins}スピン／系列報酬{" "}
+                  {fmtYen(s.rush.totalReward)}（年齢は進まない）
+                </p>
               )}
               <p className="text-xs text-slate-300 line-clamp-2">
                 {s.lastEventText}
@@ -135,13 +241,21 @@ export default function GameScreen() {
             </div>
           </div>
 
-          <SlotMachine
-            spinning={spinning}
-            pending={s.pendingSpin}
-            speed={settings.speed}
-            simpleFx={settings.simpleFx}
-            onDone={finishSpinAnimation}
-          />
+          <div
+            className={
+              inKakuhen || s.rush
+                ? "rainbow-frame rounded-[26px] p-[3px]"
+                : undefined
+            }
+          >
+            <SlotMachine
+              spinning={spinning}
+              pending={s.pendingSpin}
+              speed={settings.speed}
+              simpleFx={settings.simpleFx}
+              onDone={finishSpinAnimation}
+            />
+          </div>
 
           {/* policy */}
           <div className="mt-3">
@@ -173,28 +287,44 @@ export default function GameScreen() {
           <div className="flex items-center gap-2 mt-3">
             <button
               data-testid="spin"
-              disabled={spinning || !!ev || s.gameOver}
+              disabled={spinning || !!ev || (s.gameOver && !s.rush)}
               onClick={() => {
                 audio.init();
                 spin();
               }}
               className="flex-1 rounded-full bg-gradient-to-b from-[#FF5D7A] to-[#FF365D] py-4 text-2xl font-black tracking-widest shadow-[0_6px_0_#8f1230,0_0_35px_rgba(255,54,93,0.45)] active:translate-y-1 active:shadow-none disabled:opacity-40 disabled:shadow-none"
             >
-              SPIN
+              {s.rush ? "BONUS SPIN" : "SPIN"}
+            </button>
+            <button
+              data-testid="auto-spin"
+              aria-label="オートスピン切替"
+              disabled={s.gameOver && !s.rush}
+              onClick={() => {
+                audio.init();
+                setAutoSpin(!autoSpin);
+              }}
+              className={`rounded-full border px-3 py-3 font-black text-sm flex items-center gap-1.5 disabled:opacity-40 ${autoSpin ? "bg-[#FFD166] text-black border-[#FFD166] shadow-[0_0_18px_rgba(255,209,102,0.6)]" : "bg-[#141B2D] border-white/15 text-slate-200"}`}
+            >
+              {autoSpin ? <Square size={16} /> : <Play size={16} />}
+              AUTO
+              {autoSpin && (
+                <span className="auto-dot inline-block w-2 h-2 rounded-full bg-[#FF365D]" />
+              )}
             </button>
             <button
               aria-label="速度切替"
-              className="rounded-full bg-[#141B2D] border border-white/15 p-3"
-              onClick={() =>
-                updateSettings({ speed: settings.speed === 1 ? 2 : 1 })
-              }
+              className="rounded-full bg-[#141B2D] border border-white/15 px-3 py-3 font-black text-sm text-slate-200"
+              onClick={() => {
+                const idx = AUTO_SPEEDS.indexOf(
+                  settings.speed as (typeof AUTO_SPEEDS)[number],
+                );
+                updateSettings({
+                  speed: AUTO_SPEEDS[(idx + 1) % AUTO_SPEEDS.length],
+                });
+              }}
             >
-              <Gauge
-                size={20}
-                className={
-                  settings.speed === 2 ? "text-[#FFD166]" : "text-slate-300"
-                }
-              />
+              ×{settings.speed}
             </button>
             <button
               aria-label="簡易演出切替"
@@ -209,9 +339,33 @@ export default function GameScreen() {
               />
             </button>
           </div>
+          {/* AUTO detail panel */}
+          <div className="flex items-center gap-2 mt-2 text-xs">
+            <span className="text-slate-400 font-bold">AUTO回数</span>
+            {AUTO_COUNTS.map((c) => (
+              <button
+                key={c}
+                data-testid={`auto-count-${c}`}
+                onClick={() => updateSettings({ autoCount: c })}
+                className={`rounded-full px-2.5 py-1 font-bold border ${settings.autoCount === c ? "bg-[#FFD166] text-black border-[#FFD166]" : "bg-[#141B2D] border-white/15 text-slate-300"}`}
+              >
+                {c === 0 ? "∞" : c}
+              </button>
+            ))}
+            <span className="ml-auto text-slate-400">
+              速度 ×{settings.speed}
+              {autoSpin &&
+                `／残り${autoLeft === Number.POSITIVE_INFINITY ? "∞" : autoLeft}回`}
+            </span>
+          </div>
           <p className="text-center text-[11px] text-slate-500 mt-2">
             残り{Math.max(0, 80 - s.age)}年／スピン{s.spins}回／JACKPOT{" "}
             {s.jackpots}回
+            {autoSpin && (
+              <span className="text-[#FFD166] font-bold ml-2">
+                ● AUTOスピン中（ボタンで即停止）
+              </span>
+            )}
           </p>
         </main>
 
@@ -277,63 +431,86 @@ export default function GameScreen() {
 
       <Sheets />
 
-      {/* Event modal */}
+      {/* Event modal (S4: rarity tiers change frame / color / animation) */}
       {ev && !spinning && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-3"
           data-testid="event-modal"
+          data-tier={tier}
         >
-          <div className="w-full max-w-md rounded-3xl bg-[#141B2D] border border-[#A970FF]/50 p-5 max-h-[85vh] overflow-y-auto">
-            <p className="text-xs font-bold text-[#A970FF]">
-              {ev.category}イベント／レアリティ {ev.rarity}
-            </p>
-            <h3 className="text-xl font-black mt-1 mb-2">{ev.title}</h3>
-            {!lastEventResult ? (
-              <>
-                <p className="text-sm text-slate-300 mb-4">{ev.desc}</p>
-                <div className="space-y-2">
-                  {ev.choices.map((c, i) => (
-                    <button
-                      key={i}
-                      disabled={c.cost !== undefined && s.assets.cash < c.cost}
-                      onClick={() => chooseEvent(i)}
-                      className="w-full text-left rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 p-3 disabled:opacity-40"
-                    >
-                      <span className="font-bold block">{c.label}</span>
-                      <span className="text-xs text-slate-400 block">
-                        {c.desc}
-                      </span>
-                      <span className="text-xs text-[#FFD166]">
-                        {c.cost
-                          ? `費用 ${Math.round(c.cost / 10000)}万円　`
-                          : ""}
-                        {c.successRate !== undefined
-                          ? `成功率 ${Math.round(c.successRate * 100)}%`
-                          : ""}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </>
-            ) : (
-              <>
-                <p
-                  className="text-sm text-slate-200 mb-4"
-                  data-testid="event-result"
-                >
-                  {lastEventResult}
-                </p>
-                <button
-                  className="w-full rounded-xl bg-[#FFD166] text-black font-black py-3"
-                  onClick={dismissEvent}
-                >
-                  次へ進む
-                </button>
-              </>
-            )}
+          <div
+            className={
+              tier === "ultra"
+                ? "rainbow-frame w-full max-w-md rounded-3xl p-[3px]"
+                : undefined
+            }
+          >
+            <div
+              className={`w-full ${tier === "ultra" ? "" : "max-w-md"} rounded-3xl bg-[#141B2D] p-5 max-h-[85vh] overflow-y-auto animate-[celebPop_0.35s_cubic-bezier(0.2,1.4,0.4,1)] ${
+                tier === "rare"
+                  ? "border-2 border-[#FFD166] shadow-[0_0_35px_rgba(255,209,102,0.45)]"
+                  : tier === "ultra"
+                    ? "border border-white/30"
+                    : "border border-[#A970FF]/50"
+              }`}
+            >
+              <p
+                className={`text-xs font-bold ${tier === "rare" ? "text-[#FFD166]" : tier === "ultra" ? "text-transparent bg-clip-text bg-gradient-to-r from-red-400 via-yellow-300 to-cyan-300 text-sm" : "text-[#A970FF]"}`}
+              >
+                {EVENT_TIER_LABEL[tier]}／{ev.category}イベント
+              </p>
+              <h3 className="text-xl font-black mt-1 mb-2">{ev.title}</h3>
+              {!lastEventResult ? (
+                <>
+                  <p className="text-sm text-slate-300 mb-4">{ev.desc}</p>
+                  <div className="space-y-2">
+                    {ev.choices.map((c, i) => (
+                      <button
+                        key={i}
+                        disabled={
+                          c.cost !== undefined && s.assets.cash < c.cost
+                        }
+                        onClick={() => chooseEvent(i)}
+                        className="w-full text-left rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 p-3 disabled:opacity-40"
+                      >
+                        <span className="font-bold block">{c.label}</span>
+                        <span className="text-xs text-slate-400 block">
+                          {c.desc}
+                        </span>
+                        <span className="text-xs text-[#FFD166]">
+                          {c.cost
+                            ? `費用 ${Math.round(c.cost / 10000)}万円　`
+                            : ""}
+                          {c.successRate !== undefined
+                            ? `成功率 ${Math.round(c.successRate * 100)}%`
+                            : ""}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p
+                    className="text-sm text-slate-200 mb-4"
+                    data-testid="event-result"
+                  >
+                    {lastEventResult}
+                  </p>
+                  <button
+                    className="w-full rounded-xl bg-[#FFD166] text-black font-black py-3"
+                    onClick={dismissEvent}
+                  >
+                    次へ進む
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}
+
+      <CelebrationOverlay />
 
       {process.env.NODE_ENV === "development" && <DebugPanel />}
     </div>
